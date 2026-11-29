@@ -17,6 +17,7 @@ int main(void)
             fprintf(stderr, "failed to read %s\n", files[i]);
             continue;
         }
+
         unsigned char hash[32];
         sha256_get_hash(&data, hash);
 
@@ -28,10 +29,11 @@ int main(void)
 
         char hashsum_cmd[1024];
         sprintf(hashsum_cmd, "sha256sum %s", files[i]);
+
         FILE* fp = popen(hashsum_cmd, "r");
         if (fp == NULL) {
-            printf("Failed to run command\n");
-            exit(1);
+            fprintf(stderr, "Failed to run command `%s`\n", hashsum_cmd);
+            return 1;
         }
         char path[1035];
 

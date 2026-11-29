@@ -34,6 +34,7 @@ size_t get_byte_data(const char* filepath, SHA256_DATA* data, size_t offset)
         return SIZE_MAX;
     }
 
+    // Reads offset number of bytes
     size_t n = fread(data->data, 1, 64, file);
     int read_error = ferror(file);
     fclose(file);
@@ -124,7 +125,7 @@ static void sha256_compress_block(SHA256_DATA* data, const unsigned char* block)
     unsigned int g = data->hash_states[6];
     unsigned int h = data->hash_states[7];
 
-    // Compression function main loop:
+    // Compression function main loop
     for (unsigned int i = 0; i < 64; i++) {
         unsigned int s1 = S1(e);
         unsigned int ch = CH(e, f, g);
@@ -143,7 +144,7 @@ static void sha256_compress_block(SHA256_DATA* data, const unsigned char* block)
         a = temp1 + temp2;
     }
 
-    // Add the compressed chunk to the current hash value:
+    // Add the compressed chunk to the current hash value
     data->hash_states[0] += a;
     data->hash_states[1] += b;
     data->hash_states[2] += c;

@@ -15,8 +15,7 @@
 #define MAJ(a, b, c) (((a) & (b)) ^ ((a) & (c)) ^ ((b) & (c)))
 
 typedef struct {
-    // Current 64-byte block + padding
-    unsigned char data[128];
+    unsigned char data[128]; // Current 64-byte block + padding
     unsigned int datalen; // number of message bytes currently in data
     unsigned long long bitlen; // total message length in bits
     unsigned int hash_states[8]; // the final 8 hash states (h0, h1, etc)
