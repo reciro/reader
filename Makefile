@@ -4,7 +4,7 @@ OUTPUT = binary/reader
 FILE = src/main.c src/hash.c
 INCLUDES = src
 
-all: main run
+all: main
 
 main: $(FILE)
 	$(CC) $(FILE) $(CFLAGS) -o $(OUTPUT) -I $(INCLUDES)
@@ -12,7 +12,10 @@ main: $(FILE)
 run: main
 	./binary/reader
 
-clean: 
+test:
+	./binary/reader ./src/hash.c ./src/hash.h
+
+clean:
 	rm $(OUTPUT)
 
-.PHONY: main run clean
+.PHONY: main run test clean

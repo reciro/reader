@@ -1,17 +1,28 @@
 #include "hash.h"
 #include <stdio.h>
 
-int main()
+int main(int argc, char** argv)
 {
-    get_byte_data("./src/main.c");
+    if (argc < 2) {
+        fprintf(stderr, "Please enter file to hash\n");
+        return 1;
+    }
 
-    SHA256_DATA data;
-    sha256_init(&data);
-    sha256_preprocessing(&data);
-    unsigned char hash[32];
-    sha256_get_hash(&data, hash);
+    for (int i = 1; i < argc; i++) {
+        SHA256_DATA data;
+        sha256_init(&data);
 
-    printf("0x%02X\n", hash);
+        if (sha256_processing(&data, argv[i]) != 0) {
+            fprintf(stderr, "failed to read %s\n", argv[i]);
+            return 1;
+        }
+        unsigned char hash[32];
+        sha256_get_hash(&data, hash);
+
+        for (int j = 0; j < 32; j++)
+            printf("%02x", hash[j]);
+        printf("\t%s\n", argv[i]);
+    }
 
     return 0;
 }
