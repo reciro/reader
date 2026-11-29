@@ -4,9 +4,7 @@
 
 pkgs.mkShell {
   packages = with pkgs; [
-    # Shell stuff
     fish
-    starship
 
     gcc
     gnumake
@@ -15,6 +13,6 @@ pkgs.mkShell {
     inotify-tools
   ];
   shellHook = ''
-    exec ${pkgs.fish}/bin/fish -C "starship init fish | source"
+    exec ${pkgs.fish}/bin/fish
   '';
 }
