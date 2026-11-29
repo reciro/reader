@@ -192,3 +192,25 @@ void sha256_get_hash(SHA256_DATA* data, unsigned char* hash_ret)
         hash_ret[i * 4 + 3] = (unsigned char)(data->hash_states[i]);
     }
 }
+
+/// Converts the byte array into the string of the hash
+void sha256_hash_to_string(char* our_hash, SHA256_DATA* data)
+{
+    unsigned char hash[32];
+    sha256_get_hash(data, hash);
+
+    for (size_t i = 0; i < 32; i++) {
+        sprintf(&our_hash[i * 2], "%02x", hash[i]);
+    }
+    our_hash[32 * 2] = '\0';
+}
+
+/// Compares two hashs
+COMPARE_HASH sha256_compare(char* hash_cmp, char* hash_src)
+{
+    char* actual_hash = strtok(hash_src, " ");
+    if (strcmp(actual_hash, hash_cmp) == 0)
+        return SUCCESS;
+    else
+        return FAILURE;
+}

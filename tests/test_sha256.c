@@ -1,7 +1,5 @@
 #include "../src/hash.h"
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 
 int main(void)
@@ -18,14 +16,8 @@ int main(void)
             continue;
         }
 
-        unsigned char hash[32];
-        sha256_get_hash(&data, hash);
-
         char our_hash[32 * 2 + 1];
-        for (size_t i = 0; i < 32; i++) {
-            sprintf(&our_hash[i * 2], "%02x", hash[i]);
-        }
-        our_hash[32 * 2] = '\0';
+        sha256_hash_to_string(our_hash, &data);
 
         char hashsum_cmd[1024];
         sprintf(hashsum_cmd, "sha256sum %s", files[i]);
@@ -39,11 +31,8 @@ int main(void)
 
         if (fgets(path, sizeof(path), fp) != NULL) {
             printf("Comparing %s: ", files[i]);
-            char* actual_hash = strtok(path, " ");
-            if (strcmp(actual_hash, our_hash) == 0)
-                printf("SUCCESS\n");
-            else
-                printf("FAILED\n");
+            COMPARE_HASH result = sha256_compare(our_hash, path);
+            (result == SUCCESS) ? printf("SUCCESS\n") : printf("FAILURE\n");
         }
 
         pclose(fp);
