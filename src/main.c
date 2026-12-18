@@ -1,15 +1,16 @@
 #define _XOPEN_SOURCE 700
+#define _DEFAULT_SOURCE
 
-#include <errno.h>
+#include <dirent.h>
 #include <ftw.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/types.h>
-#include <time.h>
 #include <unistd.h>
 
 #ifndef USE_FDS
@@ -20,16 +21,24 @@
 #define BUF_LEN (1024 * (EVENT_SIZE + 16))
 
 #define DIRECTORY_MASK IN_MODIFY | IN_CREATE | IN_DELETE | IN_DELETE_SELF
-#define NTIMES 2048 // The number of threads that we can track
+#define NTIMES 2049 // The number of threads that we can track
 
+// Struct for each individual watch
 typedef struct {
     int fd;
     int wd;
-} ptr_thread_data;
+} ptr_watch_thread_data;
+
+typedef struct {
+    const char* path;
+    int fd;
+    atomic_int tid;
+    pthread_t* tids;
+} ptr_check_thread_data;
 
 void* watch(void* thread_data)
 {
-    ptr_thread_data ptr = *(ptr_thread_data*)thread_data;
+    ptr_watch_thread_data ptr = *(ptr_watch_thread_data*)thread_data;
     int fd = ptr.fd;
     int wd = ptr.wd;
     while (1) {
@@ -75,67 +84,52 @@ void* watch(void* thread_data)
     (void)close(fd);
 }
 
-int print_entry(const char* filepath, const struct stat* info,
-    const int typeflag, struct FTW* pathinfo)
+void* check_directory(void* thread_data)
 {
+    ptr_check_thread_data ptr = *(ptr_check_thread_data*)thread_data;
+    int fd = ptr.fd;
+    const char* current_path = ptr.path;
+    atomic_int tid = ptr.tid;
+    pthread_t* tids = ptr.tids;
+    DIR* dir;
+    struct dirent* ent;
+    if ((dir = opendir(current_path)) != NULL) {
+        /* print all the files and directories within directory */
+        while ((ent = readdir(dir)) != NULL) {
+            if (ent->d_type == DT_DIR && strcmp(ent->d_name, ".") != 0
+                && strcmp(ent->d_name, "..") != 0) {
+                char check_path[1024]; // NOTE: 1024 may not be large enough for large paths)
+                strcpy(check_path, current_path);
+                strcat(check_path, "/");
+                strcat(check_path, ent->d_name);
+                printf("Watching dir '%s'\n", check_path);
+                int wd;
+                if ((wd = inotify_add_watch(fd, check_path, DIRECTORY_MASK)) < 0) {
+                    perror("inotify_add_watch");
+                } else {
+                    tid++;
 
-    if (typeflag == FTW_SL) {
-        char* target;
-        size_t maxlen = 1023;
-        ssize_t len;
+                    ptr_watch_thread_data watch_ptr;
+                    watch_ptr.fd = fd;
+                    watch_ptr.wd = wd;
+                    pthread_create(&tids[tid], NULL, watch, &watch_ptr);
 
-        while (1) {
-
-            target = malloc(maxlen + 1);
-            if (target == NULL)
-                return ENOMEM;
-
-            len = readlink(filepath, target, maxlen);
-            if (len == (ssize_t)-1) {
-                const int saved_errno = errno;
-                free(target);
-                return saved_errno;
+                    ptr_check_thread_data check_ptr;
+                    check_ptr.fd = fd;
+                    check_ptr.tid = tid;
+                    check_ptr.path = check_path;
+                    check_ptr.tids = tids;
+                    printf("TID: %d\t\tFD: %d\n", check_ptr.tid, check_ptr.fd);
+                    check_directory(&check_ptr);
+                }
             }
-            if (len >= (ssize_t)maxlen) {
-                free(target);
-                maxlen += 1024;
-                continue;
-            }
-
-            target[len] = '\0';
-            break;
         }
-
-        printf(" %s -> %s\n", filepath, target);
-        free(target);
-
-    } else if (typeflag == FTW_SLN)
-        printf(" %s (dangling symlink)\n", filepath);
-    else if (typeflag == FTW_F)
-        printf(" %s\n", filepath);
-    else if (typeflag == FTW_D || typeflag == FTW_DP)
-        printf(" DIR %s/\n", filepath);
-    else if (typeflag == FTW_DNR)
-        printf(" %s/ (unreadable)\n", filepath);
-    else
-        printf(" %s (unknown)\n", filepath);
-
-    return 0;
-}
-
-int print_directory_tree(const char* const dirpath)
-{
-    int result;
-
-    /* Invalid directory path? */
-    if (dirpath == NULL || *dirpath == '\0')
-        return errno = EINVAL;
-
-    result = nftw(dirpath, print_entry, USE_FDS, FTW_PHYS);
-    if (result >= 0)
-        errno = result;
-
-    return errno;
+        closedir(dir);
+    } else {
+        /* could not open directory */
+        perror("opendir");
+    }
+    return NULL;
 }
 
 int main(int argc, char** argv)
@@ -153,28 +147,35 @@ int main(int argc, char** argv)
         fprintf(stderr, "`%s` is not a directory or not a valid path.\n", root_path);
     }
 
-    int fd;
-    fd = inotify_init();
+    int fd = inotify_init();
     if (fd < 0)
         perror("inotify_init()");
 
-    // loop through `root_path` and find all subdirectories of `root_path`
-    // -> Repeat for all subdirectories of `root_path` to search for `path`
+    pthread_t* tids = malloc(NTIMES * sizeof(pthread_t));
 
-    // pthread_t* tid = malloc(NTIMES * sizeof(pthread_t));
-    for (int i = 0; i < 2; i++) {
-        int wd;
-        wd = inotify_add_watch(fd, root_path, DIRECTORY_MASK);
-        ptr_thread_data ptr;
-        ptr.fd = fd;
-        ptr.wd = wd;
-        // watch(&ptr);
+    // Add watch to root directory
+    int wd = inotify_add_watch(fd, root_path, DIRECTORY_MASK);
+    ptr_watch_thread_data watch_ptr;
+    watch_ptr.fd = fd;
+    watch_ptr.wd = wd;
+    pthread_create(&tids[0], NULL, watch, &watch_ptr);
 
-        // for (int i = 0; i < NTIMES; i++)
-        //     pthread_create(&tid[i], NULL, watch, &ptr);
-        // for (int i = 0; i < NTIMES; i++)
-        //     pthread_join(tid[i], NULL);
+    // Create thread to add watches for each subdirectories
+    ptr_check_thread_data check_ptr;
+    check_ptr.fd = fd;
+    check_ptr.tids = tids;
+    check_ptr.tid = 1;
+    check_ptr.path = root_path;
+    while (1) {
+        check_ptr.tid = 1;
+        sleep(1);
+        pthread_create(&tids[1], NULL, check_directory, &check_ptr);
+        sleep(2);
     }
+
+    for (int i = 0; i < NTIMES; i++)
+        free(&tids[i]);
+    free(tids);
 
     return 0;
 }
