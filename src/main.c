@@ -20,11 +20,12 @@
 #define EVENT_SIZE (sizeof(struct inotify_event))
 #define BUF_LEN (1024 * (EVENT_SIZE + 16))
 
-#define DIRECTORY_MASK IN_MODIFY | IN_CREATE | IN_DELETE | IN_DELETE_SELF
+#define DIRECTORY_MASK IN_MODIFY | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVED_FROM
 #define NTIMES 2049 // The number of threads that we can track
 
 // Struct for each individual watch
 typedef struct {
+    const char* path;
     int fd;
     int wd;
 } ptr_watch_thread_data;
@@ -53,8 +54,10 @@ void* watch(void* thread_data)
             perror("read");
         }
 
+        int rename_flag = 0;
+        char prev_name[256];
+
         while (i < length) {
-            printf("length: %d bits\n", length);
             struct inotify_event* event = (struct inotify_event*)&buffer[i];
             if (event->len) {
                 if (event->mask & IN_CREATE) {
@@ -75,6 +78,24 @@ void* watch(void* thread_data)
                     } else {
                         printf("The file '%s' was modified.\n", event->name);
                     }
+                } else if (event->mask & IN_MOVE) {
+                    // NOTE: We do not track file/directory moves properly, we treat moves to
+                    // different directories as a new move so we do not know the previous location
+                    // TODO: Use inotify_event.cookie to associate two events to check MOVE_FROM to MOVE_TO
+                    // which allows us to track previous and new location
+                    // of the file/directory
+                    // TODO: Get the full path to the new file/directory
+                    const char* type = (event->mask & IN_ISDIR) ? "Directory" : "File";
+
+                    if (rename_flag) {
+                        printf("%s '%s' was renamed from '%s'.\n",
+                            type, event->name, prev_name);
+                    } else {
+                        printf("%s '%s' was moved.\n", type, event->name);
+                        memcpy(prev_name, event->name, sizeof(prev_name));
+                    }
+
+                    rename_flag = !rename_flag;
                 }
             }
             i += EVENT_SIZE + event->len;
@@ -102,7 +123,6 @@ void* check_directory(void* thread_data)
                 strcpy(check_path, current_path);
                 strcat(check_path, "/");
                 strcat(check_path, ent->d_name);
-                printf("Watching dir '%s'\n", check_path);
                 int wd;
                 if ((wd = inotify_add_watch(fd, check_path, DIRECTORY_MASK)) < 0) {
                     perror("inotify_add_watch");
@@ -112,6 +132,7 @@ void* check_directory(void* thread_data)
                     ptr_watch_thread_data watch_ptr;
                     watch_ptr.fd = fd;
                     watch_ptr.wd = wd;
+                    watch_ptr.path = check_path;
                     pthread_create(&tids[tid], NULL, watch, &watch_ptr);
 
                     ptr_check_thread_data check_ptr;
@@ -119,7 +140,6 @@ void* check_directory(void* thread_data)
                     check_ptr.tid = tid;
                     check_ptr.path = check_path;
                     check_ptr.tids = tids;
-                    printf("TID: %d\t\tFD: %d\n", check_ptr.tid, check_ptr.fd);
                     check_directory(&check_ptr);
                 }
             }
@@ -158,6 +178,7 @@ int main(int argc, char** argv)
     ptr_watch_thread_data watch_ptr;
     watch_ptr.fd = fd;
     watch_ptr.wd = wd;
+    watch_ptr.path = root_path;
     pthread_create(&tids[0], NULL, watch, &watch_ptr);
 
     // Create thread to add watches for each subdirectories
