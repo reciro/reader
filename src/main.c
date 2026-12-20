@@ -22,6 +22,7 @@
 
 #define DIRECTORY_MASK IN_MODIFY | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVED_FROM
 #define NTIMES 2049 // The number of threads that we can track
+#define WATCH_TIME 3 // The number of seconds for inotify_watch to watch directory before being replaced
 
 // Struct for each individual watch
 typedef struct {
@@ -37,11 +38,45 @@ typedef struct {
     pthread_t* tids;
 } ptr_check_thread_data;
 
+typedef enum {
+    FILE_MODIFIED,
+    DIRECTORY_MODIFIED,
+
+    FILE_DELETED,
+    DIRECTORY_DELETED,
+
+    FILE_CREATED,
+    DIRECTORY_CREATED,
+
+    FILE_RENAMED,
+    DIRECTORY_RENAMED,
+} WATCH_STATUS;
+
+typedef struct {
+    const char* path; // file or directory that was changed
+    const char* old_hash;
+    const char* new_hash;
+    WATCH_STATUS operation;
+} ptr_watch_return_data;
+
 void* watch(void* thread_data)
 {
     ptr_watch_thread_data ptr = *(ptr_watch_thread_data*)thread_data;
+    free(thread_data);
+    free((void*)ptr.path);
     int fd = ptr.fd;
     int wd = ptr.wd;
+    WATCH_STATUS result = FILE_MODIFIED;
+
+    struct timespec ts;
+    int clock = CLOCK_MONOTONIC;
+
+    if (clock_gettime(clock, &ts) == -1) {
+        perror("clock_gettime");
+        exit(EXIT_FAILURE);
+    }
+    long previous_seconds = (long)ts.tv_sec;
+
     while (1) {
         int length;
         char buffer[BUF_LEN];
@@ -52,6 +87,7 @@ void* watch(void* thread_data)
 
         if (length < 0) {
             perror("read");
+            break;
         }
 
         int rename_flag = 0;
@@ -60,24 +96,16 @@ void* watch(void* thread_data)
         while (i < length) {
             struct inotify_event* event = (struct inotify_event*)&buffer[i];
             if (event->len) {
+                const char* type = (event->mask & IN_ISDIR) ? "Directory" : "File";
                 if (event->mask & IN_CREATE) {
-                    if (event->mask & IN_ISDIR) {
-                        printf("The directory '%s' was created.\n", event->name);
-                    } else {
-                        printf("The file '%s' was created.\n", event->name);
-                    }
+                    printf("The %s '%s' was created.\n", type, event->name);
+                    result = (IN_ISDIR) ? DIRECTORY_CREATED : FILE_CREATED;
                 } else if (event->mask & IN_DELETE) {
-                    if (event->mask & IN_ISDIR) {
-                        printf("The directory '%s' was deleted.\n", event->name);
-                    } else {
-                        printf("The file '%s' was deleted.\n", event->name);
-                    }
+                    printf("The %s '%s' was deleted.\n", type, event->name);
+                    result = (IN_ISDIR) ? DIRECTORY_DELETED : FILE_DELETED;
                 } else if (event->mask & IN_MODIFY) {
-                    if (event->mask & IN_ISDIR) {
-                        printf("The directory '%s' was modified.\n", event->name);
-                    } else {
-                        printf("The file '%s' was modified.\n", event->name);
-                    }
+                    printf("The %s '%s' was modified.\n", type, event->name);
+                    result = (IN_ISDIR) ? DIRECTORY_MODIFIED : FILE_MODIFIED;
                 } else if (event->mask & IN_MOVE) {
                     // NOTE: We do not track file/directory moves properly, we treat moves to
                     // different directories as a new move so we do not know the previous location
@@ -85,11 +113,11 @@ void* watch(void* thread_data)
                     // which allows us to track previous and new location
                     // of the file/directory
                     // TODO: Get the full path to the new file/directory
-                    const char* type = (event->mask & IN_ISDIR) ? "Directory" : "File";
 
                     if (rename_flag) {
                         printf("%s '%s' was renamed from '%s'.\n",
                             type, event->name, prev_name);
+                        result = (IN_ISDIR) ? DIRECTORY_RENAMED : FILE_RENAMED;
                     } else {
                         printf("%s '%s' was moved.\n", type, event->name);
                         memcpy(prev_name, event->name, sizeof(prev_name));
@@ -100,20 +128,31 @@ void* watch(void* thread_data)
             }
             i += EVENT_SIZE + event->len;
         }
+
+        if (clock_gettime(clock, &ts) == -1) {
+            perror("clock_gettime");
+            exit(EXIT_FAILURE);
+        }
+        long current_seconds = (long)ts.tv_sec;
+        if (current_seconds - previous_seconds == WATCH_TIME) {
+            printf("Reached %d\n", WATCH_TIME);
+        }
     }
     (void)inotify_rm_watch(fd, wd);
-    (void)close(fd);
+    return (void*)result;
 }
 
 void* check_directory(void* thread_data)
 {
     ptr_check_thread_data ptr = *(ptr_check_thread_data*)thread_data;
+    free(thread_data);
     int fd = ptr.fd;
     const char* current_path = ptr.path;
     atomic_int tid = ptr.tid;
     pthread_t* tids = ptr.tids;
     DIR* dir;
     struct dirent* ent;
+    // printf("Current path: %s\n", current_path);
     if ((dir = opendir(current_path)) != NULL) {
         /* print all the files and directories within directory */
         while ((ent = readdir(dir)) != NULL) {
@@ -129,18 +168,18 @@ void* check_directory(void* thread_data)
                 } else {
                     tid++;
 
-                    ptr_watch_thread_data watch_ptr;
-                    watch_ptr.fd = fd;
-                    watch_ptr.wd = wd;
-                    watch_ptr.path = check_path;
-                    pthread_create(&tids[tid], NULL, watch, &watch_ptr);
+                    ptr_watch_thread_data* watch_ptr = malloc(sizeof(*watch_ptr));
+                    watch_ptr->fd = fd;
+                    watch_ptr->wd = wd;
+                    watch_ptr->path = strdup(check_path);
+                    pthread_create(&tids[tid], NULL, watch, watch_ptr);
 
-                    ptr_check_thread_data check_ptr;
-                    check_ptr.fd = fd;
-                    check_ptr.tid = tid;
-                    check_ptr.path = check_path;
-                    check_ptr.tids = tids;
-                    check_directory(&check_ptr);
+                    ptr_check_thread_data* check_ptr = malloc(sizeof(*check_ptr));
+                    check_ptr->fd = fd;
+                    check_ptr->tid = tid;
+                    check_ptr->path = check_path;
+                    check_ptr->tids = tids;
+                    check_directory(check_ptr);
                 }
             }
         }
@@ -167,6 +206,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "`%s` is not a directory or not a valid path.\n", root_path);
     }
 
+    // int fd = inotify_init1(IN_CLOEXEC);
     int fd = inotify_init();
     if (fd < 0)
         perror("inotify_init()");
@@ -175,28 +215,29 @@ int main(int argc, char** argv)
 
     // Add watch to root directory
     int wd = inotify_add_watch(fd, root_path, DIRECTORY_MASK);
-    ptr_watch_thread_data watch_ptr;
-    watch_ptr.fd = fd;
-    watch_ptr.wd = wd;
-    watch_ptr.path = root_path;
-    pthread_create(&tids[0], NULL, watch, &watch_ptr);
+    ptr_watch_thread_data* watch_ptr = malloc(sizeof(*watch_ptr));
+    watch_ptr->fd = fd;
+    watch_ptr->wd = wd;
+    watch_ptr->path = strdup(root_path);
+    pthread_create(&tids[0], NULL, watch, watch_ptr);
 
     // Create thread to add watches for each subdirectories
-    ptr_check_thread_data check_ptr;
-    check_ptr.fd = fd;
-    check_ptr.tids = tids;
-    check_ptr.tid = 1;
-    check_ptr.path = root_path;
     while (1) {
-        check_ptr.tid = 1;
+        ptr_check_thread_data* check_ptr = malloc(sizeof(*check_ptr));
+        check_ptr->fd = fd;
+        check_ptr->tids = tids;
+        check_ptr->tid = 1;
+        check_ptr->path = root_path;
         sleep(1);
-        pthread_create(&tids[1], NULL, check_directory, &check_ptr);
-        sleep(2);
+        pthread_create(&tids[1], NULL, check_directory, check_ptr);
+        sleep(1);
     }
 
     for (int i = 0; i < NTIMES; i++)
         free(&tids[i]);
     free(tids);
+
+    (void)close(fd);
 
     return 0;
 }
