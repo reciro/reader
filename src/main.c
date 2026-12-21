@@ -22,7 +22,6 @@
 
 #define DIRECTORY_MASK IN_MODIFY | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVED_FROM
 #define NTIMES 2049 // The number of threads that we can track
-#define WATCH_TIME 3 // The number of seconds for inotify_watch to watch directory before being replaced
 
 // Struct for each individual watch
 typedef struct {
@@ -52,94 +51,64 @@ typedef enum {
     DIRECTORY_RENAMED,
 } WATCH_STATUS;
 
-typedef struct {
-    const char* path; // file or directory that was changed
-    const char* old_hash;
-    const char* new_hash;
-    WATCH_STATUS operation;
-} ptr_watch_return_data;
-
-void* watch(void* thread_data)
+void* watch(int fd)
 {
-    ptr_watch_thread_data ptr = *(ptr_watch_thread_data*)thread_data;
-    free(thread_data);
-    free((void*)ptr.path);
-    int fd = ptr.fd;
-    int wd = ptr.wd;
-    WATCH_STATUS result = FILE_MODIFIED;
+    WATCH_STATUS* results = malloc(1024 * sizeof(WATCH_STATUS));
 
-    struct timespec ts;
-    int clock = CLOCK_MONOTONIC;
+    int length;
+    char buffer[BUF_LEN];
 
-    if (clock_gettime(clock, &ts) == -1) {
-        perror("clock_gettime");
-        exit(EXIT_FAILURE);
-    }
-    long previous_seconds = (long)ts.tv_sec;
+    int i = 0;
 
-    while (1) {
-        int length;
-        char buffer[BUF_LEN];
+    length = read(fd, buffer, BUF_LEN);
 
-        int i = 0;
+    if (length < 0)
+        perror("read");
 
-        length = read(fd, buffer, BUF_LEN);
+    int rename_flag = 0;
+    char prev_name[256];
 
-        if (length < 0) {
-            perror("read");
-            break;
-        }
+    int index = 0;
+    while (i < length) {
+        struct inotify_event* event = (struct inotify_event*)&buffer[i];
+        if (event->len) {
+            const char* type = (event->mask & IN_ISDIR) ? "directory" : "file";
+            if (event->mask & IN_CREATE) {
+                printf("The %s '%s' was created.\n", type, event->name);
+                results[index] = (event->mask & IN_ISDIR) ? DIRECTORY_CREATED : FILE_CREATED;
+            } else if (event->mask & IN_DELETE) {
+                printf("The %s '%s' was deleted.\n", type, event->name);
+                results[index] = (event->mask & IN_ISDIR) ? DIRECTORY_DELETED : FILE_DELETED;
+            } else if (event->mask & IN_MODIFY) {
+                printf("The %s '%s' was modified.\n", type, event->name);
+                results[index] = (event->mask & IN_ISDIR) ? DIRECTORY_MODIFIED : FILE_MODIFIED;
+            } else if (event->mask & IN_MOVE) {
+                // NOTE: We do not track file/directory moves properly, we treat moves to
+                // different directories as a new move so we do not know the previous location
+                // TODO: Use inotify_event.cookie to associate two events to check MOVE_FROM to MOVE_TO
+                // which allows us to track previous and new location
+                // of the file/directory
+                // TODO: Get the full path to the new file/directory
 
-        int rename_flag = 0;
-        char prev_name[256];
-
-        while (i < length) {
-            struct inotify_event* event = (struct inotify_event*)&buffer[i];
-            if (event->len) {
-                const char* type = (event->mask & IN_ISDIR) ? "Directory" : "File";
-                if (event->mask & IN_CREATE) {
-                    printf("The %s '%s' was created.\n", type, event->name);
-                    result = (IN_ISDIR) ? DIRECTORY_CREATED : FILE_CREATED;
-                } else if (event->mask & IN_DELETE) {
-                    printf("The %s '%s' was deleted.\n", type, event->name);
-                    result = (IN_ISDIR) ? DIRECTORY_DELETED : FILE_DELETED;
-                } else if (event->mask & IN_MODIFY) {
-                    printf("The %s '%s' was modified.\n", type, event->name);
-                    result = (IN_ISDIR) ? DIRECTORY_MODIFIED : FILE_MODIFIED;
-                } else if (event->mask & IN_MOVE) {
-                    // NOTE: We do not track file/directory moves properly, we treat moves to
-                    // different directories as a new move so we do not know the previous location
-                    // TODO: Use inotify_event.cookie to associate two events to check MOVE_FROM to MOVE_TO
-                    // which allows us to track previous and new location
-                    // of the file/directory
-                    // TODO: Get the full path to the new file/directory
-
-                    if (rename_flag) {
-                        printf("%s '%s' was renamed from '%s'.\n",
-                            type, event->name, prev_name);
-                        result = (IN_ISDIR) ? DIRECTORY_RENAMED : FILE_RENAMED;
-                    } else {
-                        printf("%s '%s' was moved.\n", type, event->name);
-                        memcpy(prev_name, event->name, sizeof(prev_name));
-                    }
-
-                    rename_flag = !rename_flag;
+                if (rename_flag) {
+                    printf("%s '%s' was renamed from '%s'.\n",
+                        type, event->name, prev_name);
+                } else {
+                    printf("%s '%s' was moved.\n", type, event->name);
+                    memcpy(prev_name, event->name, sizeof(prev_name));
                 }
-            }
-            i += EVENT_SIZE + event->len;
-        }
+                results[index] = (event->mask & IN_ISDIR) ? DIRECTORY_RENAMED : FILE_RENAMED;
 
-        if (clock_gettime(clock, &ts) == -1) {
-            perror("clock_gettime");
-            exit(EXIT_FAILURE);
+                rename_flag = !rename_flag;
+            }
         }
-        long current_seconds = (long)ts.tv_sec;
-        if (current_seconds - previous_seconds == WATCH_TIME) {
-            printf("Reached %d\n", WATCH_TIME);
-        }
+        index++;
+        i += EVENT_SIZE + event->len;
     }
-    (void)inotify_rm_watch(fd, wd);
-    return (void*)result;
+    // }
+    // (void)inotify_rm_watch(fd, wd);
+    printf("Finished watching ...\n");
+    return (void*)results;
 }
 
 void* check_directory(void* thread_data)
@@ -166,13 +135,14 @@ void* check_directory(void* thread_data)
                 if ((wd = inotify_add_watch(fd, check_path, DIRECTORY_MASK)) < 0) {
                     perror("inotify_add_watch");
                 } else {
+                    printf("Added watch on %s\n", check_path);
                     tid++;
 
-                    ptr_watch_thread_data* watch_ptr = malloc(sizeof(*watch_ptr));
-                    watch_ptr->fd = fd;
-                    watch_ptr->wd = wd;
-                    watch_ptr->path = strdup(check_path);
-                    pthread_create(&tids[tid], NULL, watch, watch_ptr);
+                    // ptr_watch_thread_data* watch_ptr = malloc(sizeof(*watch_ptr));
+                    // watch_ptr->fd = fd;
+                    // watch_ptr->wd = wd;
+                    // watch_ptr->path = strdup(check_path);
+                    // pthread_create(&tids[tid], NULL, watch, watch_ptr);
 
                     ptr_check_thread_data* check_ptr = malloc(sizeof(*check_ptr));
                     check_ptr->fd = fd;
@@ -213,24 +183,23 @@ int main(int argc, char** argv)
 
     pthread_t* tids = malloc(NTIMES * sizeof(pthread_t));
 
-    // Add watch to root directory
-    int wd = inotify_add_watch(fd, root_path, DIRECTORY_MASK);
-    ptr_watch_thread_data* watch_ptr = malloc(sizeof(*watch_ptr));
-    watch_ptr->fd = fd;
-    watch_ptr->wd = wd;
-    watch_ptr->path = strdup(root_path);
-    pthread_create(&tids[0], NULL, watch, watch_ptr);
+    int wd;
 
     // Create thread to add watches for each subdirectories
     while (1) {
+        // Add watch on the starting directory
+        printf("Added watch on %s\n", root_path);
+        if ((wd = inotify_add_watch(fd, root_path, DIRECTORY_MASK)) < 0) {
+            perror("inotify_add_watch");
+        }
         ptr_check_thread_data* check_ptr = malloc(sizeof(*check_ptr));
         check_ptr->fd = fd;
         check_ptr->tids = tids;
         check_ptr->tid = 1;
         check_ptr->path = root_path;
-        sleep(1);
         pthread_create(&tids[1], NULL, check_directory, check_ptr);
-        sleep(1);
+        WATCH_STATUS* results = (WATCH_STATUS*)watch(fd);
+        free(results);
     }
 
     for (int i = 0; i < NTIMES; i++)
