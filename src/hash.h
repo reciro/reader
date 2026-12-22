@@ -2,7 +2,6 @@
 #define HASH_HEADER
 
 #include <stddef.h>
-#include <stdint.h>
 #include <stdio.h>
 
 #define RIGHTROTATE(a, b) (((a) >> (b)) | ((a) << (32 - (b))))
@@ -21,6 +20,11 @@ typedef struct {
     unsigned int hash_states[8]; // the final 8 hash states (h0, h1, etc)
 } SHA256_DATA;
 
+typedef enum {
+    SUCCESS,
+    FAILURE,
+} COMPARE_HASH;
+
 // Reads up to 64 bytes from filepath starting at byte `offset` into data->data
 size_t get_byte_data(const char* filepath, SHA256_DATA* data, size_t offset);
 
@@ -35,5 +39,11 @@ int sha256_processing(SHA256_DATA* data, const char* filepath);
 
 // Memcpy hash to print
 void sha256_get_hash(SHA256_DATA* data, unsigned char* hash_ret);
+
+// Converts the byte array into the string of the hash
+void sha256_hash_to_string(char* word, SHA256_DATA* data);
+
+// Compares two hashs together
+COMPARE_HASH sha256_compare(char* hash_cmp, char* hash_src);
 
 #endif

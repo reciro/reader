@@ -1,28 +1,59 @@
-#include "hash.h"
+#define _XOPEN_SOURCE 700
+#define _DEFAULT_SOURCE
+
+#include "watch.h"
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/inotify.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 int main(int argc, char** argv)
 {
-    if (argc < 2) {
-        fprintf(stderr, "Please enter file to hash\n");
+    if (argc != 2) {
+        fprintf(stderr, "Please enter directory to monitor\n");
         return 1;
     }
 
-    for (int i = 1; i < argc; i++) {
-        SHA256_DATA data;
-        sha256_init(&data);
-
-        if (sha256_processing(&data, argv[i]) != 0) {
-            fprintf(stderr, "failed to read %s\n", argv[i]);
-            return 1;
-        }
-        unsigned char hash[32];
-        sha256_get_hash(&data, hash);
-
-        for (int j = 0; j < 32; j++)
-            printf("%02x", hash[j]);
-        printf("\t%s\n", argv[i]);
+    const char* root_path = argv[1];
+    struct stat path_stat;
+    stat(root_path, &path_stat);
+    int res = S_ISDIR(path_stat.st_mode);
+    if (res == 0) {
+        fprintf(stderr, "`%s` is not a directory or not a valid path.\n", root_path);
     }
+
+    int fd = inotify_init();
+    if (fd < 0)
+        perror("inotify_init()");
+
+    pthread_t* tids = malloc(NTIMES * sizeof(pthread_t));
+
+    int wd;
+
+    // Create thread to add watches for each subdirectories
+    while (1) {
+        // Add watch on the starting directory
+        printf("Added watch on %s\n", root_path);
+        if ((wd = inotify_add_watch(fd, root_path, DIRECTORY_MASK)) < 0) {
+            perror("inotify_add_watch");
+        }
+        ptr_check_thread_data* check_ptr = malloc(sizeof(*check_ptr));
+        check_ptr->fd = fd;
+        check_ptr->tids = tids;
+        check_ptr->tid = 1;
+        check_ptr->path = root_path;
+        pthread_create(&tids[1], NULL, check_directory, check_ptr);
+        WATCH_STATUS* results = (WATCH_STATUS*)watch(fd);
+        free(results);
+    }
+
+    for (int i = 0; i < NTIMES; i++)
+        pthread_join(tids[i], NULL);
+
+    close(fd);
+
+    free(tids);
 
     return 0;
 }
