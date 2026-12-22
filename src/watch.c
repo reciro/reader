@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+/// Handles and gets the event read from the inotify stream
 void* watch(int fd)
 {
     WATCH_STATUS* results = malloc(RESULTS_LIMIT * sizeof(WATCH_STATUS));
@@ -66,6 +67,7 @@ void* watch(int fd)
     return (void*)results;
 }
 
+/// Traverses through directories and adds a watch to them
 void* check_directory(void* thread_data)
 {
     ptr_check_thread_data ptr = *(ptr_check_thread_data*)thread_data;

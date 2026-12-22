@@ -14,13 +14,14 @@
 #define NTIMES 2049 // The number of threads that we can track
 #define RESULTS_LIMIT 1024
 
-// Struct for each individual watch
+/// Struct for each individual watch
 typedef struct {
     const char* path;
     int fd;
     int wd;
 } ptr_watch_thread_data;
 
+/// Struct for each pass of check_directory
 typedef struct {
     const char* path;
     int fd;
@@ -28,6 +29,7 @@ typedef struct {
     pthread_t* tids;
 } ptr_check_thread_data;
 
+/// Enum to handle the different events inotify can watch for
 typedef enum {
     FILE_MODIFIED,
     DIRECTORY_MODIFIED,
@@ -42,8 +44,10 @@ typedef enum {
     DIRECTORY_RENAMED,
 } WATCH_STATUS;
 
+/// Handles and gets the event read from the inotify stream
 void* watch(int fd);
 
+/// Traverses through directories and adds a watch to them
 void* check_directory(void* thread_data);
 
 #endif
