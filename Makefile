@@ -16,17 +16,12 @@ main: $(FILE)
 run: main
 	$(OUTPUT)
 
-test-run:
-	$(OUTPUT) $(OUTPUT_ARGS1)
-	$(OUTPUT) $(OUTPUT_ARGS2)
-
 run-test:
 	$(CC) $(TEST_FILE)  $(CFLAGS) -o $(TEST_BINARY_OUTPUT) -I $(INCLUDES)
 	$(TEST_BINARY_OUTPUT)
-
 
 clean:
 	rm $(OUTPUT)
 	rm $(TEST_BINARY_OUTPUT)
 
-.PHONY: main run test-run run-test clean
+.PHONY: main run run-test clean
