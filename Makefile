@@ -4,14 +4,15 @@ OUTPUT = binary/reader
 OUTPUT_ARGS1 = src
 OUTPUT_ARGS2 = doi
 TEST_BINARY_OUTPUT = binary/test_reader
-FILE = src/main.c src/hash.c
-TEST_FILE = tests/test_sha256.c src/hash.c
+MAIN = src/main.c
+FILE = src/hash.c src/watch.c
+TEST_FILE = tests/test_sha256.c $(FILE)
 INCLUDES = src
 
 all: main
 
-main: $(FILE)
-	$(CC) $(FILE) $(CFLAGS) -o $(OUTPUT) -I $(INCLUDES)
+main: $(MAIN) $(FILE)
+	$(CC) $(MAIN) $(FILE) $(CFLAGS) -o $(OUTPUT) -I $(INCLUDES)
 
 run: main
 	$(OUTPUT)
