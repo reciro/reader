@@ -23,7 +23,6 @@ int main(int argc, char** argv)
         fprintf(stderr, "`%s` is not a directory or not a valid path.\n", root_path);
     }
 
-    // int fd = inotify_init1(IN_CLOEXEC);
     int fd = inotify_init();
     if (fd < 0)
         perror("inotify_init()");
@@ -50,10 +49,11 @@ int main(int argc, char** argv)
     }
 
     for (int i = 0; i < NTIMES; i++)
-        free(&tids[i]);
-    free(tids);
+        pthread_join(tids[i], NULL);
 
-    (void)close(fd);
+    close(fd);
+
+    free(tids);
 
     return 0;
 }

@@ -11,7 +11,7 @@
 
 void* watch(int fd)
 {
-    WATCH_STATUS* results = malloc(1024 * sizeof(WATCH_STATUS));
+    WATCH_STATUS* results = malloc(RESULTS_LIMIT * sizeof(WATCH_STATUS));
 
     int length;
     char buffer[BUF_LEN];
@@ -76,7 +76,6 @@ void* check_directory(void* thread_data)
     pthread_t* tids = ptr.tids;
     DIR* dir;
     struct dirent* ent;
-    // printf("Current path: %s\n", current_path);
     if ((dir = opendir(current_path)) != NULL) {
         /* print all the files and directories within directory */
         while ((ent = readdir(dir)) != NULL) {
@@ -92,12 +91,6 @@ void* check_directory(void* thread_data)
                 } else {
                     printf("Added watch on %s\n", check_path);
                     tid++;
-
-                    // ptr_watch_thread_data* watch_ptr = malloc(sizeof(*watch_ptr));
-                    // watch_ptr->fd = fd;
-                    // watch_ptr->wd = wd;
-                    // watch_ptr->path = strdup(check_path);
-                    // pthread_create(&tids[tid], NULL, watch, watch_ptr);
 
                     ptr_check_thread_data* check_ptr = malloc(sizeof(*check_ptr));
                     check_ptr->fd = fd;

@@ -12,6 +12,7 @@
 
 #define DIRECTORY_MASK IN_MODIFY | IN_CREATE | IN_DELETE | IN_DELETE_SELF | IN_MOVED_FROM
 #define NTIMES 2049 // The number of threads that we can track
+#define RESULTS_LIMIT 1024
 
 // Struct for each individual watch
 typedef struct {
