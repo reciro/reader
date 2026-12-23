@@ -40,6 +40,7 @@ run-test-2:
 
 clean:
 	rm $(OUTPUT)
-	rm $(TEST_BINARY_OUTPUT)
+	rm $(TEST_BINARY_OUTPUT_1)
+	rm $(TEST_BINARY_OUTPUT_2)
 
 .PHONY: main run clean run-all-tests run-test-1 run-test-2
